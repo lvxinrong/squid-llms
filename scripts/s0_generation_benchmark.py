@@ -119,8 +119,8 @@ def main():
             args.model_dir,
             context_size=args.context_size,
             device=device,
+            dtype=dtype,
         )
-        model = model.to(dtype=dtype)
         enable_thinking = None
 
     load_seconds = time.perf_counter() - load_started_at

@@ -59,11 +59,13 @@ def map_qwen_state_dict(state_dict):
     return mapped
 
 
-def load_qwen2_5(weights_path, cfg=None, device=None):
+def load_qwen2_5(weights_path, cfg=None, device=None, dtype=None,):
     state_dict = load_file(str(weights_path), device="cpu")
     mapped = map_qwen_state_dict(state_dict)
 
     model = GPTModelV3(cfg)
+    if dtype is not None:
+        model = model.to(dtype=dtype)
     model.load_state_dict(mapped)
     model.to(device or get_device())
     model.eval()
@@ -73,6 +75,7 @@ def load_qwen2_5_dir(
     model_dir,
     context_size=4096,
     device=None,
+    dtype=None,
 ):
     model_dir = Path(model_dir)
     config = json.loads(
@@ -113,5 +116,6 @@ def load_qwen2_5_dir(
         model_dir / "model.safetensors",
         cfg=cfg,
         device=device,
+        dtype=dtype,
     )
 
