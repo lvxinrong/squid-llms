@@ -9,6 +9,7 @@ from pathlib import Path
 import torch
 from transformers import AutoTokenizer
 
+from squid.checkpoints.qwen import load_qwen2_5_dir
 from squid.checkpoints.qwen3 import load_qwen3_dir
 from squid.device import get_device, memory_snapshot
 from squid.generate.benchmark import (
@@ -76,6 +77,11 @@ def main():
         choices=("bfloat16", "float32"),
         default="bfloat16",
     )
+    parser.add_argument(
+        "--model-family",
+        choices=("qwen3", "qwen2"),
+        default="qwen3",
+    )
     parser.add_argument("--context-size", type=int, default=4096)
     parser.add_argument("--no-cache", action="store_true")
     args = parser.parse_args()
@@ -100,12 +106,23 @@ def main():
 
     load_started_at = time.perf_counter()
     tokenizer = AutoTokenizer.from_pretrained(args.model_dir)
-    model = load_qwen3_dir(
-        args.model_dir,
-        context_size=args.context_size,
-        device=device,
-        dtype=dtype,
-    )
+    if args.model_family == "qwen3":
+        model = load_qwen3_dir(
+            args.model_dir,
+            context_size=args.context_size,
+            device=device,
+            dtype=dtype,
+        )
+        enable_thinking = False
+    else:
+        model = load_qwen2_5_dir(
+            args.model_dir,
+            context_size=args.context_size,
+            device=device,
+        )
+        model = model.to(dtype=dtype)
+        enable_thinking = None
+
     load_seconds = time.perf_counter() - load_started_at
     model.eval()
     load_memory = memory_snapshot(device)
@@ -114,7 +131,7 @@ def main():
         tokenizer,
         [],
         prompt_text,
-        enable_thinking=False,
+        enable_thinking=enable_thinking,
     )
     input_ids = tokenizer.encode(
         prompt,
@@ -164,6 +181,9 @@ def main():
 
     report = {
         "model_dir": args.model_dir,
+        "model_family": args.model_family,
+        "model_class": type(model).__name__,
+        "model_module": type(model).__module__,
         "parameters": sum(
             parameter.numel()
             for parameter in model.parameters()
