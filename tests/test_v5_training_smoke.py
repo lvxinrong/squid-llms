@@ -1,0 +1,104 @@
+import torch
+import torch.nn.functional as F
+
+from squid.model.v5_forge.gpt import GPTModelV5
+from squid.model.v5_forge.moe_metrics import (
+    moe_load_balancing_loss,
+    moe_router_stats,
+)
+
+
+def test_v5_moe_training_smoke_reduces_task_loss():
+    torch.manual_seed(123)
+
+    cfg = {
+        "vocab_size": 64,
+        "emb_dim": 16,
+        "ffn_dim": 32,
+        "n_heads": 4,
+        "n_kv_heads": 2,
+        "n_layers": 2,
+        "head_dim": 4,
+        "num_experts": 4,
+        "top_k": 2,
+        "context_length": 8,
+        "drop_rate": 0.0,
+        "tie_word_embeddings": True,
+    }
+    model = GPTModelV5(cfg)
+    model.train()
+
+    optimizer = torch.optim.AdamW(
+        model.parameters(),
+        lr=1e-3,
+    )
+    input_ids = torch.tensor([[1, 2, 3, 4, 5, 6, 7, 8]])
+
+    initial_task_loss = None
+    final_task_loss = None
+    aux_coef = 0.01
+
+    for step in range(5):
+        optimizer.zero_grad(set_to_none=True)
+
+        logits, _, router_infos = model(
+            input_ids,
+            use_cache=False,
+            return_router_info=True,
+        )
+
+        task_loss = F.cross_entropy(
+            logits[:, :-1].reshape(-1, 64),
+            input_ids[:, 1:].reshape(-1),
+        )
+        aux_loss = torch.stack([
+            moe_load_balancing_loss(
+                info["router_logits"],
+                info["top_k_indices"],
+            )
+            for info in router_infos
+        ]).mean()
+
+        total_loss = task_loss + aux_coef * aux_loss
+        total_loss.backward()
+
+        torch.nn.utils.clip_grad_norm_(
+            model.parameters(),
+            max_norm=1.0,
+        )
+        optimizer.step()
+
+        if initial_task_loss is None:
+            initial_task_loss = task_loss.item()
+        final_task_loss = task_loss.item()
+
+        print(
+            f"step={step + 1}",
+            f"task_loss={task_loss.item():.6f}",
+            f"aux_loss={aux_loss.item():.6f}",
+            f"total_loss={total_loss.item():.6f}",
+        )
+
+    assert initial_task_loss is not None
+    assert final_task_loss < initial_task_loss
+
+    with torch.no_grad():
+        _, _, router_infos = model(
+            input_ids,
+            use_cache=False,
+            return_router_info=True,
+        )
+
+    for info in router_infos:
+        stats = moe_router_stats(
+            info["router_logits"],
+            info["top_k_indices"],
+        )
+        torch.testing.assert_close(
+            stats["assignment_fractions"].sum(),
+            torch.tensor(1.0),
+        )
+        torch.testing.assert_close(
+            stats["mean_router_probs"].sum(),
+            torch.tensor(1.0),
+        )
