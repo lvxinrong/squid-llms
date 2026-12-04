@@ -1,6 +1,7 @@
 import torch
 
 from squid.model.v5_forge.mla import MLAKVProjector
+from squid.model.v5_forge.mla_attention import V5MLAAttention
 
 
 def make_projector():
@@ -80,3 +81,79 @@ def test_mla_incremental_cache_matches_full_projection():
             incremental,
             full[key],
         )
+
+
+def make_mla_attention():
+    cfg = {
+        "emb_dim": 16,
+        "n_heads": 4,
+        "kv_lora_rank": 4,
+        "qk_nope_head_dim": 2,
+        "qk_rope_head_dim": 2,
+        "v_head_dim": 4,
+        "rope_theta": 10000.0,
+        "context_length": 8,
+        "attention_bias": False,
+    }
+    return V5MLAAttention(cfg).eval()
+
+
+def test_v5_mla_attention_output_and_latent_cache_shapes():
+    model = make_mla_attention()
+    x = torch.randn(2, 3, 16)
+
+    output, (latent_kv, k_rope) = model(x)
+
+    assert output.shape == (2, 3, 16)
+    assert latent_kv.shape == (2, 1, 3, 4)
+    assert k_rope.shape == (2, 1, 3, 2)
+
+
+def test_v5_mla_future_tokens_do_not_change_past():
+    model = make_mla_attention()
+    first = torch.randn(1, 3, 16)
+    second = first.clone()
+    second[:, 2] = torch.randn(16)
+
+    first_output, _ = model(first)
+    second_output, _ = model(second)
+
+    torch.testing.assert_close(
+        first_output[:, :2],
+        second_output[:, :2],
+        rtol=1e-5,
+        atol=1e-6,
+    )
+
+
+def test_v5_mla_incremental_decode_matches_full_forward():
+    torch.manual_seed(123)
+    model = make_mla_attention()
+    x = torch.randn(1, 4, 16)
+
+    full_output, full_cache = model(x)
+
+    incremental_outputs = []
+    past_kv = None
+
+    for index in range(x.shape[1]):
+        output, past_kv = model(
+            x[:, index:index + 1],
+            past_kv=past_kv,
+            position_offset=index,
+        )
+        incremental_outputs.append(output)
+
+    incremental_output = torch.cat(
+        incremental_outputs,
+        dim=1,
+    )
+
+    torch.testing.assert_close(
+        incremental_output,
+        full_output,
+        rtol=1e-5,
+        atol=1e-6,
+    )
+    assert full_cache[0].shape[2] == x.shape[1]
+    assert past_kv[0].shape[2] == x.shape[1]
