@@ -2,6 +2,10 @@ import torch
 from torch import nn
 
 from squid.model.v5_forge.mla import MLAKVProjector
+from squid.model.v5_forge.rope import (
+    apply_rope,
+    compute_cos_sin,
+)
 
 
 """
@@ -21,6 +25,7 @@ MLA 里的“1”不是 Attention 只有一个 Head，而是 Cache 只保存一�
 Q 仍然有 n_heads 个 Head，k_up / v_up 会从这份共享 Latent 中生成每个 Head 的内容 K / V。
 因此这里不再需要 GQA 的 n_kv_heads 与 expand_kv：共享的是缓存表示，多头的是计算与输出。
 
+不得不说MLA的思路真的太巧妙了，我一开始认为是类似lora 来降低 kv cache的空间，后面发现连W_key, W_value都给压进去了，再后来发现，特么得，MLA这货居然连头的概念都压缩进去。不得不说，这个思路很棒
 """
 class V5MLAAttention(nn.Module):
     def __init__(self, cfg):
@@ -75,6 +80,21 @@ class V5MLAAttention(nn.Module):
         q_nope = q_nope.transpose(1, 2)
         # (B, T, H, qk_rope_head_dim)
         q_rope = q_rope.transpose(1, 2)
+        """
+        gpt 红队发现的bug
+        顺着你的注释，我还发现一个值得你亲手确认的点。
+        当前代码里，`k_rope` 在 projector 里旋转了，`q_rope` 拆分、转置之后，直接参与了 position_scores。 
+        我对照了 DeepSeek 的实现，位置分支的 Q 和 K 都要按各自的位置旋转。
+        这里容易漏过常规验收，因为 shape 对得上，全量和增量也可能一致地漏掉 Q 侧旋转。
+        一个很小的检查就能把它单独拎出来：固定 Q/K 内容，把两个位置一起平移，看看位置点积是否保持一致。
+        """
+        position_ids = torch.arange(
+            position_offset, position_offset + num_tokens,
+            device = x.device
+        )
+        cos, sin = compute_cos_sin(position_ids, self.projector.inv_freq,)
+        q_rope = apply_rope(q_rope, cos, sin)
+
 
         # 通过x 计算 m4架构中的 queries = self.W_query(x).view(b, num_tokens, self.n_heads, self.head_dim),
         # keys = self.W_key(x).view(b, num_tokens, self.n_kv_heads, self.head_dim)

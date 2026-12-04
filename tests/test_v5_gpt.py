@@ -5,7 +5,7 @@ from squid.model.v5_forge.moe_metrics import moe_load_balancing_loss
 
 
 
-def make_model():
+def make_model(attention_type="gqa"):
     cfg = {
         "vocab_size": 64,
         "emb_dim": 16,
@@ -19,8 +19,19 @@ def make_model():
         "context_length": 8,
         "drop_rate": 0.0,
         "tie_word_embeddings": True,
+        "attention_type": attention_type,
     }
+
+    if attention_type == "mla":
+        cfg.update({
+            "kv_lora_rank": 4,
+            "qk_nope_head_dim": 2,
+            "qk_rope_head_dim": 2,
+            "v_head_dim": 4,
+        })
+
     return GPTModelV5(cfg).eval()
+
 
 
 def test_v5_gpt_output_cache_and_tied_embedding_shapes():
@@ -131,3 +142,58 @@ def test_v5_gpt_layers_have_independent_modules():
         first.ffn.router.weight.data_ptr()
         != second.ffn.router.weight.data_ptr()
     )
+
+
+def test_v5_gpt_mla_cache_uses_latent_representation():
+    model = make_model("mla")
+    input_ids = torch.randint(0, 64, (1, 3))
+
+    logits, past_kv = model(
+        input_ids,
+        use_cache=True,
+    )
+
+    assert logits.shape == (1, 3, 64)
+    assert len(past_kv) == 2
+
+    for latent_kv, k_rope in past_kv:
+        assert latent_kv.shape == (1, 1, 3, 4)
+        assert k_rope.shape == (1, 1, 3, 2)
+
+
+def test_v5_gpt_mla_incremental_decode_matches_full_forward():
+    torch.manual_seed(123)
+    model = make_model("mla")
+    input_ids = torch.randint(0, 64, (1, 4))
+
+    full_logits, full_cache = model(
+        input_ids,
+        use_cache=True,
+    )
+
+    incremental_logits = []
+    past_kv = None
+
+    for index in range(input_ids.shape[1]):
+        logits, past_kv = model(
+            input_ids[:, index:index + 1],
+            past_kv=past_kv,
+            use_cache=True,
+            position_offset=index,
+        )
+        incremental_logits.append(logits)
+
+    incremental_logits = torch.cat(
+        incremental_logits,
+        dim=1,
+    )
+
+    torch.testing.assert_close(
+        incremental_logits,
+        full_logits,
+        rtol=1e-5,
+        atol=1e-6,
+    )
+    assert len(full_cache) == 2
+    assert past_kv[0][0].shape[2] == input_ids.shape[1]
+

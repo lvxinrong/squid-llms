@@ -59,3 +59,36 @@ def test_benchmark_models_forward():
 
     assert dense_logits.shape == (1, 4, 64)
     assert moe_logits.shape == (1, 4, 64)
+
+def test_benchmark_supports_mla_attention_type():
+    cfg = {
+        **namespace["DEFAULT_CONFIG"],
+        "vocab_size": 64,
+        "emb_dim": 16,
+        "ffn_dim": 32,
+        "n_heads": 4,
+        "n_kv_heads": 2,
+        "n_layers": 2,
+        "head_dim": 4,
+        "context_length": 16,
+        "attention_type": "mla",
+        "kv_lora_rank": 4,
+        "qk_nope_head_dim": 2,
+        "qk_rope_head_dim": 2,
+        "v_head_dim": 4,
+    }
+
+    dense, moe = namespace["build_models"](cfg)
+
+    for model in (dense, moe):
+        input_ids = torch.randint(0, 64, (1, 4))
+        logits, past_kv = model.eval()(
+            input_ids,
+            use_cache=True,
+        )
+
+        assert logits.shape == (1, 4, 64)
+        latent_kv, k_rope = past_kv[0]
+        assert latent_kv.shape == (1, 1, 4, 4)
+        assert k_rope.shape == (1, 1, 4, 2)
+

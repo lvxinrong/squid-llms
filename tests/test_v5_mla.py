@@ -1,5 +1,5 @@
 import torch
-
+from torch import nn
 from squid.model.v5_forge.mla import MLAKVProjector
 from squid.model.v5_forge.mla_attention import V5MLAAttention
 
@@ -157,3 +157,51 @@ def test_v5_mla_incremental_decode_matches_full_forward():
     )
     assert full_cache[0].shape[2] == x.shape[1]
     assert past_kv[0].shape[2] == x.shape[1]
+
+
+class FixedQ(nn.Module):
+    def forward(self, x):
+        batch_size, num_tokens, _ = x.shape
+        output = x.new_zeros(
+            batch_size,
+            num_tokens,
+            4 * (2 + 2),
+        )
+        output[..., 2:] = 1.0
+        return output
+
+
+class FixedKRoPE(nn.Module):
+    def forward(self, x):
+        # 保持 batch 和 seq_len 不变，只把最后一维变成 qk_rope_head_dim (2)
+        batch_size, seq_len, _ = x.shape
+        return torch.ones(
+            batch_size, seq_len, 2,
+            device=x.device,
+            dtype=x.dtype
+        )
+
+
+def test_v5_mla_position_branch_is_invariant_to_common_shift():
+    model = make_mla_attention()
+    model.q_proj = FixedQ()
+    model.projector.k_rope_proj = FixedKRoPE()
+
+    x = torch.randn(1, 3, 16)
+
+    first, _ = model(
+        x,
+        position_offset=0,
+    )
+    shifted, _ = model(
+        x,
+        position_offset=17,
+    )
+
+    torch.testing.assert_close(
+        first,
+        shifted,
+        rtol=1e-5,
+        atol=1e-6,
+    )
+

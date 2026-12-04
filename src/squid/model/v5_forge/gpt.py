@@ -1,6 +1,4 @@
-import torch
 from torch import nn
-
 from squid.model.v5_forge.attention import V5Attention
 from squid.model.v5_forge.block import (
     RMSNorm,
@@ -10,6 +8,8 @@ from squid.model.v5_forge.moe_sparse import (
     SparseMiniMoEFFN,
     SwiGLUFFN,
 )
+from squid.model.v5_forge.mla_attention import V5MLAAttention
+
 
 MODEL_V5_DEFAULT_CONFIG = {
     "vocab_size": 151936,
@@ -29,6 +29,7 @@ MODEL_V5_DEFAULT_CONFIG = {
     "ffn_bias": False,
     "tie_word_embeddings": True,
     "ffn_type": "moe",
+    "attention_type": "gqa",
 }
 
 def make_ffn(cfg):
@@ -46,6 +47,17 @@ def make_ffn(cfg):
 
     raise ValueError(f"未知 ffn_type: {ffn_type}")
 
+def make_attention(cfg):
+    attention_type = cfg.get("attention_type", "gqa")
+
+    if attention_type == "gqa":
+        return V5Attention(cfg)
+
+    if attention_type == "mla":
+        return V5MLAAttention(cfg)
+
+    raise ValueError(f"未知 attention_type: {attention_type}")
+
 class GPTModelV5(nn.Module):
     supports_position_offset = True
 
@@ -59,7 +71,7 @@ class GPTModelV5(nn.Module):
         self.tok_emb = nn.Embedding(cfg["vocab_size"], cfg["emb_dim"])
         self.drop_emb = nn.Dropout(cfg["drop_rate"])
         self.trf_block = nn.Sequential(
-            *[V5TransformerBlock(cfg, attention=V5Attention(cfg), ffn=make_ffn(cfg)) for _ in range(cfg["n_layers"])]
+            *[V5TransformerBlock(cfg, attention=make_attention(cfg), ffn=make_ffn(cfg)) for _ in range(cfg["n_layers"])]
         )
         self.final_norm = RMSNorm(cfg)
         self.out_head = nn.Linear(cfg["emb_dim"], cfg["vocab_size"], bias=False)

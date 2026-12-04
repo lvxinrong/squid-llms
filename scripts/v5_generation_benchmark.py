@@ -26,6 +26,11 @@ DEFAULT_CONFIG = {
     "context_length": 1024,
     "drop_rate": 0.0,
     "tie_word_embeddings": True,
+    "attention_type": "gqa",
+    "kv_lora_rank": 4,
+    "qk_nope_head_dim": 2,
+    "qk_rope_head_dim": 2,
+    "v_head_dim": 4,
 }
 
 MEDIAN_FIELDS = (
@@ -90,6 +95,11 @@ def main():
         choices=("bfloat16", "float32"),
         default="bfloat16",
     )
+    parser.add_argument(
+        "--attention-type",
+        choices=("gqa", "mla"),
+        default="gqa",
+    )
     args = parser.parse_args()
 
     if args.prompt_tokens < 1:
@@ -108,7 +118,11 @@ def main():
     device = get_device()
     dtype = getattr(torch, args.dtype)
 
-    dense, moe = build_models(DEFAULT_CONFIG)
+    config = {
+        **DEFAULT_CONFIG,
+        "attention_type": args.attention_type,
+    }
+    dense, moe = build_models(config)
     model = dense if args.ffn_type == "dense" else moe
 
     load_started_at = time.perf_counter()
@@ -167,7 +181,7 @@ def main():
         "ffn_type": args.ffn_type,
         "device": str(device),
         "dtype": str(next(model.parameters()).dtype),
-        "model_config": DEFAULT_CONFIG,
+        "model_config": config,
         "parameter_report": model_parameter_report(model),
         "prompt_tokens": args.prompt_tokens,
         "input_ids_sha256": ids_hash,
@@ -179,6 +193,7 @@ def main():
         "load_memory": load_memory,
         "records": records,
         "median": median,
+        "attention_type": args.attention_type,
     }
 
     output_path = Path(args.output)
