@@ -1,7 +1,7 @@
 import torch
 from torch import nn
 
-from squid.model.v5_forge.mla import MLAKVProjector
+from squid.model.v5_forge.attention.mla import MLAKVProjector
 from squid.model.v5_forge.rope import (
     apply_rope,
     compute_cos_sin,

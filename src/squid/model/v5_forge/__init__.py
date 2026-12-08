@@ -1,1 +1,1 @@
-from squid.model.v5_forge.moe import MiniMoEFFN
+from squid.model.v5_forge.moe.moe import MiniMoEFFN

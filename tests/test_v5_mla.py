@@ -1,7 +1,7 @@
 import torch
 from torch import nn
-from squid.model.v5_forge.mla import MLAKVProjector
-from squid.model.v5_forge.mla_attention import V5MLAAttention
+from squid.model.v5_forge.attention.mla import MLAKVProjector
+from squid.model.v5_forge.attention.mla_attention import V5MLAAttention
 
 
 def make_projector():

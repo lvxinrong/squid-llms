@@ -4,7 +4,7 @@ from squid.model.v5_forge.moe_params import (
     model_parameter_report,
     moe_ffn_parameter_report,
 )
-from squid.model.v5_forge.moe_sparse import SparseMiniMoEFFN
+from squid.model.v5_forge.moe.moe_sparse import SparseMiniMoEFFN
 
 
 def make_model(ffn_type):

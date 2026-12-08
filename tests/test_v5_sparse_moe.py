@@ -1,8 +1,8 @@
 import torch
 from torch import nn
 
-from squid.model.v5_forge.moe import MiniMoEFFN
-from squid.model.v5_forge.moe_sparse import SparseMiniMoEFFN
+from squid.model.v5_forge.moe.moe import MiniMoEFFN
+from squid.model.v5_forge.moe.moe_sparse import SparseMiniMoEFFN
 
 
 class FixedRouter(nn.Module):

@@ -1,6 +1,6 @@
 import torch
 
-from squid.model.v5_forge.moe_metrics import (
+from squid.model.v5_forge.moe.moe_metrics import (
     moe_load_balancing_loss,
     moe_router_stats,
 )

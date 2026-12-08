@@ -2,8 +2,8 @@ import torch
 from torch import nn
 
 from squid.model.v5_forge.block import V5TransformerBlock
-from squid.model.v5_forge.moe_sparse import SparseMiniMoEFFN
-from squid.model.v5_forge.attention import V5Attention
+from squid.model.v5_forge.moe.moe_sparse import SparseMiniMoEFFN
+from squid.model.v5_forge.attention.attention import V5Attention
 
 
 

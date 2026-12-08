@@ -1,15 +1,15 @@
 from torch import nn
-from squid.model.v5_forge.attention import V5Attention
+from squid.model.v5_forge.attention.attention import V5Attention
 from squid.model.v5_forge.block import (
     RMSNorm,
     V5TransformerBlock,
 )
-from squid.model.v5_forge.moe_sparse import (
+from squid.model.v5_forge.moe.moe_sparse import (
     SparseMiniMoEFFN,
     SwiGLUFFN,
 )
-from squid.model.v5_forge.mla_attention import V5MLAAttention
-
+from squid.model.v5_forge.attention.mla_attention import V5MLAAttention
+from squid.model.v5_forge.mtp.mtp import V5MTPModule
 
 MODEL_V5_DEFAULT_CONFIG = {
     "vocab_size": 151936,
@@ -30,6 +30,7 @@ MODEL_V5_DEFAULT_CONFIG = {
     "tie_word_embeddings": True,
     "ffn_type": "moe",
     "attention_type": "gqa",
+    "mtp_enabled": False,
 }
 
 def make_ffn(cfg):
@@ -79,8 +80,11 @@ class GPTModelV5(nn.Module):
         if cfg.get("tie_word_embeddings", False):
             self.out_head.weight = self.tok_emb.weight
 
-    def forward(self, x ,past_kv = None, use_cache = False, position_offset = None, return_router_info=False,):
+        self.mtp = V5MTPModule(cfg) if cfg.get("mtp_enabled", False) else None
 
+
+    def forward_features(self, x, past_kv=None, position_offset=None, return_router_info=False):
+        """跑完主干所有 block，返回 final_norm 之前的 hidden。"""
         x = self.tok_emb(x)
         x = self.drop_emb(x)
 
@@ -88,11 +92,7 @@ class GPTModelV5(nn.Module):
         router_infos = []
 
         for index, block in enumerate(self.trf_block):
-            past = (
-                past_kv[index]
-                if past_kv is not None
-                else None
-            )
+            past = past_kv[index] if past_kv is not None else None
 
             if return_router_info:
                 x, present_kv, router_info = block(
@@ -112,16 +112,45 @@ class GPTModelV5(nn.Module):
 
             present.append(present_kv)
 
-        x = self.final_norm(x)
-        logits = self.out_head(x)
+        return x, present, router_infos
+
+    def forward(self, x, past_kv=None, use_cache=False, position_offset=None, return_router_info=False):
+        hidden, present, router_infos = self.forward_features(
+            x,
+            past_kv=past_kv,
+            position_offset=position_offset,
+            return_router_info=return_router_info,
+        )
+        logits = self.out_head(self.final_norm(hidden))
 
         if return_router_info:
-            return (
-                logits,
-                present if use_cache else None,
-                router_infos,
-            )
-
+            return (logits, present if use_cache else None, router_infos)
         if use_cache:
             return logits, present
         return logits
+
+    def mtp_logits(self, input_ids, hidden):
+        """训练侧入口：hidden 来自 forward_features（final_norm 之前）。"""
+        if self.mtp is None:
+            raise RuntimeError("MTP 未启用：cfg['mtp_enabled'] 必须为 True")
+        if input_ids.shape[1] < 3:
+            raise ValueError("MTP 需要至少 3 个 token")
+
+        mtp_logits, _ = self.mtp(
+            hidden[:, :-2],  # h_0 .. h_{T-3}
+            input_ids[:, 1:-1],  # ids[1] .. ids[T-2]
+            self.tok_emb,
+            self.final_norm,
+            self.out_head,
+        )
+        return mtp_logits
+
+    def forward_train(self, input_ids):
+        hidden, _, router_infos = self.forward_features(input_ids, return_router_info=True)
+        logits = self.out_head(self.final_norm(hidden))
+        mtp_logits = (
+            self.mtp_logits(input_ids, hidden)
+            if self.mtp is not None
+            else None
+        )
+        return logits, mtp_logits, router_infos

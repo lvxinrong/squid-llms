@@ -1,6 +1,6 @@
 import torch
 
-from squid.model.v5_forge.attention import V5Attention
+from squid.model.v5_forge.attention.attention import V5Attention
 
 
 def make_attention():

@@ -2,7 +2,7 @@ import torch
 import torch.nn.functional as F
 
 from squid.model.v5_forge.gpt import GPTModelV5
-from squid.model.v5_forge.moe_metrics import moe_load_balancing_loss
+from squid.model.v5_forge.moe.moe_metrics import moe_load_balancing_loss
 
 
 def make_model(ffn_type):
