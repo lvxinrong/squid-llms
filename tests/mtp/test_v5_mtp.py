@@ -451,3 +451,62 @@ def test_mtp_speculative_accepts_every_draft():
     assert actual.shape == expected.shape
     assert torch.equal(actual, expected)
     assert stats == {"rounds": 4, "accepted": 4, "rejected": 0}
+
+
+def test_mtp_trace_matches_round_outcomes():
+    torch.manual_seed(123)
+    cfg = make_cfg(
+        mtp_enabled=True,
+        context_length=16,
+        n_layers=2,
+    )
+    model = GPTModelV5(cfg).eval()
+
+    _, stats, trace = generate_with_mtp(
+        model,
+        torch.tensor([[1, 2, 3]]),
+        max_new_tokens=4,
+        return_trace=True,
+    )
+
+    assert len(trace) == stats["rounds"]
+    assert stats["accepted"] == sum(
+        row["accepted"] for row in trace
+    )
+    assert stats["rejected"] == (
+        len(trace) - stats["accepted"]
+    )
+
+    for row in trace:
+        assert row["accepted"] == (row["b"] == row["c"])
+
+
+def test_mtp_on_token_returns_committed_tokens_in_order():
+    torch.manual_seed(123)
+    cfg = make_cfg(
+        mtp_enabled=True,
+        context_length=16,
+        n_layers=2,
+    )
+    model = GPTModelV5(cfg).eval()
+
+    prompt = torch.tensor([[1, 2, 3]])
+    expected = generate(
+        model,
+        prompt.clone(),
+        max_new_tokens=4,
+        context_size=cfg["context_length"],
+        temperature=0.0,
+    )
+
+    emitted = []
+    actual, stats, trace = generate_with_mtp(
+        model,
+        prompt.clone(),
+        max_new_tokens=4,
+        return_trace=True,
+        on_token=emitted.append,
+    )
+
+    assert torch.equal(actual, expected)
+    assert emitted == actual[0, prompt.shape[1]:].tolist()

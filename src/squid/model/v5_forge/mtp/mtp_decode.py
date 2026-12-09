@@ -16,7 +16,7 @@ def truncate_cache(past_kv, length):
     ]
 
 
-def generate_with_mtp(model, idx, max_new_tokens, return_stats=False):
+def generate_with_mtp(model, idx, max_new_tokens, return_stats=False, return_trace=False, on_token=None,):
     """用单层 MTP 做投机解码，输出必须与同配置贪心基线一致。
 
     每轮：
@@ -33,6 +33,7 @@ def generate_with_mtp(model, idx, max_new_tokens, return_stats=False):
     prompt_len = idx.shape[1]
     mtp = model.mtp
     stats = {"rounds": 0, "accepted": 0, "rejected": 0}
+    trace = []
 
     with torch.no_grad():
         # prefill：拿到主 cache 和最后一个已提交位置的 hidden
@@ -67,17 +68,33 @@ def generate_with_mtp(model, idx, max_new_tokens, return_stats=False):
             )
             verify_logits = model.out_head(model.final_norm(verify_hidden))
             a_prime = verify_logits[:, 0, :].argmax(dim=-1, keepdim=True)
+            accepted = torch.equal(a_prime, b)
+            trace.append({
+                "round": stats["rounds"],
+                "a": int(a.item()),
+                "b": int(b.item()),
+                "c": int(a_prime.item()),
+                "accepted": accepted,
+            })
 
-            # 4) 接受 / 拒绝：只针对草稿 b
-            if torch.equal(a_prime, b):
+            if accepted:
                 idx = torch.cat([idx, a, b], dim=1)
                 past_kv = verify_cache
                 h_last = verify_hidden[:, -1:]
+
+                if on_token is not None:
+                    on_token(int(a.item()))
+                    on_token(int(b.item()))
+
                 stats["accepted"] += 1
             else:
                 idx = torch.cat([idx, a], dim=1)
                 past_kv = truncate_cache(verify_cache, idx.shape[1])
                 h_last = verify_hidden[:, 0:1]
+
+                if on_token is not None:
+                    on_token(int(a.item()))
+
                 stats["rejected"] += 1
 
             stats["rounds"] += 1
@@ -85,6 +102,8 @@ def generate_with_mtp(model, idx, max_new_tokens, return_stats=False):
     # 接受时一轮可能多出 1 个，截到恰好 max_new_tokens
     idx = idx[:, :prompt_len + max_new_tokens]
 
+    if return_trace:
+        return idx, stats, trace
     if return_stats:
         return idx, stats
     return idx
