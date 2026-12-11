@@ -16,6 +16,10 @@ from squid.model.v5_forge.attention.linear_attention import (
 from squid.model.v5_forge.attention.gated_delta import (
     V5GatedDeltaAttention,
 )
+from squid.model.v5_forge.attention.selective_ssm import (
+    V5SelectiveSSM,
+)
+
 
 
 MODEL_V5_DEFAULT_CONFIG = {
@@ -69,6 +73,10 @@ def make_attention(cfg):
 
     if attention_type == "gated_delta":
         return V5GatedDeltaAttention(cfg)
+
+    if attention_type == "selective_ssm":
+        return V5SelectiveSSM(cfg)
+
 
     raise ValueError(f"未知 attention_type: {attention_type}")
 

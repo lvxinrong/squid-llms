@@ -97,7 +97,7 @@ def main():
     )
     parser.add_argument(
         "--attention-type",
-        choices=("gqa", "mla", "linear", "gated_delta"),
+        choices=("gqa", "mla", "linear", "gated_delta", "selective_ssm"),
         default="gqa",
     )
     args = parser.parse_args()

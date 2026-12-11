@@ -327,3 +327,75 @@ def test_v5_gated_delta_training_smoke_reduces_task_loss():
             assert grad is not None
             assert torch.isfinite(grad).all()
             assert grad.abs().sum() > 0
+
+
+def test_v5_selective_ssm_training_smoke_reduces_task_loss():
+    torch.manual_seed(123)
+
+    cfg = {
+        "vocab_size": 64,
+        "emb_dim": 16,
+        "state_dim": 16,
+        "ffn_dim": 32,
+        "n_heads": 4,
+        "n_kv_heads": 2,
+        "n_layers": 2,
+        "head_dim": 4,
+        "context_length": 8,
+        "drop_rate": 0.0,
+        "tie_word_embeddings": True,
+        "ffn_type": "dense",
+        "attention_type": "selective_ssm",
+    }
+    model = GPTModelV5(cfg).train()
+    optimizer = torch.optim.AdamW(
+        model.parameters(),
+        lr=1e-3,
+    )
+    input_ids = torch.tensor([
+        [1, 2, 3, 4, 5, 6, 7, 8],
+    ])
+    losses = []
+
+    for step in range(5):
+        optimizer.zero_grad(set_to_none=True)
+
+        logits = model(input_ids)
+        task_loss = F.cross_entropy(
+            logits[:, :-1].reshape(-1, 64),
+            input_ids[:, 1:].reshape(-1),
+        )
+
+        task_loss.backward()
+        torch.nn.utils.clip_grad_norm_(
+            model.parameters(),
+            max_norm=1.0,
+        )
+        optimizer.step()
+
+        losses.append(task_loss.item())
+        print(
+            f"step={step + 1}",
+            f"task_loss={task_loss.item():.6f}",
+        )
+
+    assert torch.isfinite(torch.tensor(losses)).all().item()
+    assert losses[-1] < losses[0]
+
+    for block in model.trf_block:
+        attention = block.att
+
+        for name in (
+            "delta_proj",
+            "B_proj",
+            "C_proj",
+            "out_proj",
+        ):
+            grad = getattr(attention, name).weight.grad
+            assert grad is not None
+            assert torch.isfinite(grad).all()
+            assert grad.abs().sum() > 0
+
+        assert attention.A_log.grad is not None
+        assert torch.isfinite(attention.A_log.grad).all()
+        assert attention.A_log.grad.abs().sum() > 0

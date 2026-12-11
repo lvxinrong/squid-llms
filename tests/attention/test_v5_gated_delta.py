@@ -417,4 +417,63 @@ def test_v5_gated_delta_checkpoint_roundtrip(tmp_path):
 
 
 
+def test_gated_delta_chunked_backward_matches_full():
+    q, k, v, alpha, beta = make_random_qkv_gates()
+    v.requires_grad_(True)
+
+    # 一次处理完整序列，只对最后位置计算 Loss
+    full_output, _ = gated_delta_recurrent(
+        q,
+        k,
+        v,
+        alpha,
+        beta,
+    )
+    full_loss = full_output[:, :, -1].square().mean()
+    full_loss.backward()
+    full_v_grad = v.grad.clone()
+
+    # 用一份新的 Value，分块处理相同输入
+    v_chunked = v.detach().clone().requires_grad_(True)
+
+    incremental_outputs = []
+    past_state = None
+
+    for index in range(q.shape[2]):
+        output, past_state = gated_delta_recurrent(
+            q[:, :, index:index + 1],
+            k[:, :, index:index + 1],
+            v_chunked[:, :, index:index + 1],
+            alpha[:, :, index:index + 1],
+            beta[:, :, index:index + 1],
+            past_state=past_state,
+        )
+        incremental_outputs.append(output)
+
+    incremental_output = torch.cat(
+        incremental_outputs,
+        dim=2,
+    )
+    incremental_loss = incremental_output[:, :, -1].square().mean()
+    incremental_loss.backward()
+
+    # 前向输出仍应一致
+    torch.testing.assert_close(
+        full_output,
+        incremental_output,
+        rtol=1e-9,
+        atol=1e-9,
+    )
+
+    # 早期 Token 的 Value 梯度必须存在且非零
+    assert v_chunked.grad is not None
+    assert v_chunked.grad[:, :, :2].abs().sum() > 0
+
+    # 全量与分块的 Value 梯度应一致
+    torch.testing.assert_close(
+        full_v_grad,
+        v_chunked.grad,
+        rtol=1e-9,
+        atol=1e-9,
+    )
 
