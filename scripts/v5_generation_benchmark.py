@@ -97,7 +97,7 @@ def main():
     )
     parser.add_argument(
         "--attention-type",
-        choices=("gqa", "mla"),
+        choices=("gqa", "mla", "linear"),
         default="gqa",
     )
     args = parser.parse_args()

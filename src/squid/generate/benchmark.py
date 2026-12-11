@@ -13,12 +13,15 @@ def synchronize(device):
 
 
 def kv_cache_nbytes(past_kv):
+    """统计 Cache 的张量负载；非张量位置元数据不计入设备字节数。"""
     if past_kv is None:
         return 0
+
     return sum(
-        tensor.nelement() * tensor.element_size()
+        value.nelement() * value.element_size()
         for layer_kv in past_kv
-        for tensor in layer_kv
+        for value in layer_kv
+        if isinstance(value, torch.Tensor)
     )
 
 

@@ -189,3 +189,71 @@ def test_v5_mla_training_smoke_reduces_task_loss():
             grad = module.weight.grad
             assert grad is not None
             assert torch.isfinite(grad).all()
+
+
+def test_v5_linear_training_smoke_reduces_task_loss():
+    torch.manual_seed(123)
+
+    cfg = {
+        "vocab_size": 64,
+        "emb_dim": 16,
+        "ffn_dim": 32,
+        "n_heads": 4,
+        "n_kv_heads": 2,
+        "n_layers": 2,
+        "head_dim": 4,
+        "context_length": 8,
+        "drop_rate": 0.0,
+        "tie_word_embeddings": True,
+        "ffn_type": "dense",
+        "attention_type": "linear",
+    }
+    model = GPTModelV5(cfg).train()
+    optimizer = torch.optim.AdamW(
+        model.parameters(),
+        lr=1e-3,
+    )
+    input_ids = torch.tensor([
+        [1, 2, 3, 4, 5, 6, 7, 8],
+    ])
+    losses = []
+
+    for step in range(5):
+        optimizer.zero_grad(set_to_none=True)
+
+        logits = model(input_ids)
+        task_loss = F.cross_entropy(
+            logits[:, :-1].reshape(-1, 64),
+            input_ids[:, 1:].reshape(-1),
+        )
+
+        task_loss.backward()
+        torch.nn.utils.clip_grad_norm_(
+            model.parameters(),
+            max_norm=1.0,
+        )
+        optimizer.step()
+
+        losses.append(task_loss.item())
+        print(
+            f"step={step + 1}",
+            f"task_loss={task_loss.item():.6f}",
+        )
+
+    assert torch.isfinite(torch.tensor(losses)).all().item()
+    assert losses[-1] < losses[0]
+
+    for block in model.trf_block:
+        attention = block.att
+        modules = (
+            attention.W_query,
+            attention.W_key,
+            attention.W_value,
+            attention.out_proj,
+        )
+
+        for module in modules:
+            grad = module.weight.grad
+            assert grad is not None
+            assert torch.isfinite(grad).all()
+            assert grad.abs().sum() > 0

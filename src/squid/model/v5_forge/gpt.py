@@ -10,6 +10,10 @@ from squid.model.v5_forge.moe.moe_sparse import (
 )
 from squid.model.v5_forge.attention.mla_attention import V5MLAAttention
 from squid.model.v5_forge.mtp.mtp import V5MTPModule
+from squid.model.v5_forge.attention.linear_attention import (
+    V5LinearAttention,
+)
+
 
 MODEL_V5_DEFAULT_CONFIG = {
     "vocab_size": 151936,
@@ -56,6 +60,9 @@ def make_attention(cfg):
 
     if attention_type == "mla":
         return V5MLAAttention(cfg)
+
+    if attention_type == "linear":
+        return V5LinearAttention(cfg)
 
     raise ValueError(f"未知 attention_type: {attention_type}")
 

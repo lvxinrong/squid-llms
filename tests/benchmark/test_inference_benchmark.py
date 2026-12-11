@@ -92,3 +92,16 @@ def test_kv_cache_nbytes_uses_real_tensor_storage():
         * torch.float32.itemsize
     )
     assert kv_cache_nbytes(past_kv) == expected
+
+def test_kv_cache_nbytes_ignores_position_metadata():
+    S = torch.zeros(1, 4, 4, 4)
+    z = torch.zeros(1, 4, 4)
+    past_kv = [(S, z, 4)]
+
+    expected = (
+        S.nelement() * S.element_size()
+        + z.nelement() * z.element_size()
+    )
+
+    assert kv_cache_nbytes(past_kv) == expected
+
