@@ -182,4 +182,54 @@ def test_gqa_and_linear_benchmark_models_share_weights():
         ), name
 
 
+def test_benchmark_supports_gated_delta_attention_type():
+    cfg = {
+        **namespace["DEFAULT_CONFIG"],
+        "vocab_size": 64,
+        "emb_dim": 16,
+        "ffn_dim": 32,
+        "n_heads": 4,
+        "n_kv_heads": 2,
+        "n_layers": 2,
+        "head_dim": 4,
+        "context_length": 16,
+        "attention_type": "gated_delta",
+    }
+
+    dense, moe = namespace["build_models"](cfg)
+
+    for model in (dense, moe):
+        input_ids = torch.randint(0, 64, (1, 4))
+        logits, past_kv = model.eval()(
+            input_ids,
+            use_cache=True,
+        )
+
+        assert logits.shape == (1, 4, 64)
+
+        S = past_kv[0]
+        assert S.shape == (1, 4, 4, 4)
+
+    input_ids = torch.randint(0, 64, (1, 4))
+    generated, metrics = measure_fixed_length_generation(
+        dense.eval(),
+        input_ids,
+        max_new_tokens=2,
+        context_size=16,
+    )
+
+    expected_prefill_bytes = (
+        cfg["n_layers"]
+        * cfg["n_heads"]
+        * cfg["head_dim"] ** 2
+        * torch.float32.itemsize
+    )
+
+    assert generated.shape == (1, 6)
+    assert (
+        metrics["kv_cache_after_prefill_bytes"]
+        == expected_prefill_bytes
+    )
+
+
 
